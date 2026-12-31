@@ -255,7 +255,7 @@
                             </div>
                             
                             <div class="flex items-center gap-2 mb-3">
-                                <input type="text" id="dest-folder-input" placeholder="Enter Folder Name / Code" class="flex-1 bg-[#161a26] border border-gray-800 rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-cyan-500 transition bg-input" onkeypress="handleKeyPress(event)">
+                                <input type="text" id="dest-folder-input" placeholder="e.g. 3,4" class="flex-1 bg-[#161a26] border border-gray-800 rounded-xl px-4 py-2.5 text-sm text-white placeholder-gray-600 focus:outline-none focus:border-cyan-500 transition bg-input" onkeypress="handleKeyPress(event)">
                                 <button onclick="toggleVoiceRecognition()" id="voice-mic-btn" class="bg-gray-800 hover:bg-gray-700 text-cyan-400 border border-gray-700 p-2.5 rounded-xl transition cursor-pointer" title="Listen Voice Command">
                                     <i class="fa-solid fa-microphone" id="mic-icon"></i>
                                 </button>
@@ -488,13 +488,13 @@
             const placeholder = document.getElementById('dest-folder-input');
             if(mode === 'RHZ') {
                 label.innerText = 'RHZ MODE';
-                placeholder.placeholder = 'e.g. 101';
+                placeholder.placeholder = 'e.g. 101 or 3,4';
             } else if(mode === 'MUT') {
                 label.innerText = 'MUT MODE';
                 placeholder.placeholder = 'e.g. 757,758,759.8';
             } else if(mode === 'RHZ_ISSUE') {
                 label.innerText = 'RHZ ISSUE';
-                placeholder.placeholder = 'e.g. 676';
+                placeholder.placeholder = 'e.g. 3,4';
             } else {
                 label.innerText = 'UNK MODE';
                 placeholder.placeholder = 'e.g. 676';
@@ -995,10 +995,8 @@
                     });
                 }
             }
-            // Numeric ascending sort
             subDirs.sort((a, b) => a.num - b.num);
 
-            // Detect folders adjacent to missing numbers (e.g., 1,2,3,4,6,7 -> 4 and 6)
             const gapDirIndices = new Set();
             for (let i = 0; i < subDirs.length - 1; i++) {
                 if (subDirs[i + 1].num - subDirs[i].num > 1) {
@@ -1038,7 +1036,6 @@
                             });
                         }
                     } else if (selectedMode === 'RHZ') {
-                        // RHZ Mode: Sirf main folder ki direct images show hongi, sub-folder ki nahi
                         if (pathArr.length === 0) {
                             imageFiles.push({
                                 name: entry.name,
@@ -1071,7 +1068,6 @@
                     if (selectedMode === 'MUT') {
                         continue;
                     } else if (selectedMode === 'RHZ') {
-                        // RHZ Mode mein sub-folders ke andar recursion nahi karni taake unki images na aayein
                         continue;
                     } else if (isUnkMode) {
                         if (pathArr.length < 1) {
@@ -1111,7 +1107,6 @@
                     if (imageFiles.length === 0) return alert("No image matrices identified in mounted input channel folder path.");
                 }
 
-                // Natural Numeric Sorting
                 imageFiles.sort((a, b) => {
                     const pathA = a.relativePath || a.name;
                     const pathB = b.relativePath || b.name;
@@ -1174,14 +1169,19 @@
 
                 let createdPathLog = "";
 
-                if (selectedMode === 'UNK' || selectedMode === 'RHZ_ISSUE') {
-                    const targetSubFolderHandle = await currentItem.parentSubFolderHandle.getDirectoryHandle(rawInput, { create: true });
-                    const newFileHandle = await targetSubFolderHandle.getFileHandle(currentItem.name, { create: true });
-                    const writable = await newFileHandle.createWritable();
-                    await writable.write(file);
-                    await writable.close();
+                if (selectedMode === 'UNK') {
+                    const subFolders = rawInput.split(',').map(name => name.trim()).filter(name => name.length > 0);
+                    if (subFolders.length === 0) return alert("Write directory parameters text correctly.");
 
-                    createdPathLog = `${currentItem.parentSubFolderHandle.name} -> [${rawInput}]`;
+                    for (const subFolderName of subFolders) {
+                        const targetSubFolderHandle = await currentItem.parentSubFolderHandle.getDirectoryHandle(subFolderName, { create: true });
+                        const newFileHandle = await targetSubFolderHandle.getFileHandle(currentItem.name, { create: true });
+                        const writable = await newFileHandle.createWritable();
+                        await writable.write(file);
+                        await writable.close();
+                    }
+
+                    createdPathLog = `${currentItem.parentSubFolderHandle.name} -> [${subFolders.join(', ')}]`;
 
                 } else if (selectedMode === 'MUT') {
                     const parts = rawInput.split('.');
@@ -1207,6 +1207,7 @@
                     createdPathLog = `${mainFolderList.join(', ')} -> [${nestedSubFolder}]`;
 
                 } else {
+                    // RHZ & RHZ_ISSUE Mode: Comma-separated support (e.g. 3,4 -> saves into both folder 3 and 4 at Level 1)
                     const subFolders = rawInput.split(',').map(name => name.trim()).filter(name => name.length > 0);
                     if (subFolders.length === 0) return alert("Write directory parameters text correctly.");
 
