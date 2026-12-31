@@ -196,6 +196,7 @@
                                 <option value="RHZ">RHZ - Standard Single Sub-Folder Mode</option>
                                 <option value="MUT">MUT - Multi-Nested Auto-Folder Mode (e.g. 757,758,759.8)</option>
                                 <option value="UNK">UNK - Auto-Detect Source Sub-Folders Mode (No Output Required)</option>
+                                <option value="RHZ_ISSUE">Rhz issue - Gap Sub-Folders Mode (e.g. 1,2,3,4,6 -> opens 4,6)</option>
                             </select>
                         </div>
                         
@@ -468,7 +469,7 @@
         function handleModeChange(selectedMode) {
             const destWrapper = document.getElementById('dest-folder-wrapper');
             
-            if (selectedMode === 'UNK' || selectedMode === 'MUT') {
+            if (selectedMode === 'UNK' || selectedMode === 'MUT' || selectedMode === 'RHZ_ISSUE') {
                 destWrapper.style.display = 'none';
                 if (sourceHandle) {
                     destHandle = sourceHandle;
@@ -491,6 +492,9 @@
             } else if(mode === 'MUT') {
                 label.innerText = 'MUT MODE';
                 placeholder.placeholder = 'e.g. 757,758,759.8';
+            } else if(mode === 'RHZ_ISSUE') {
+                label.innerText = 'RHZ ISSUE';
+                placeholder.placeholder = 'e.g. 676';
             } else {
                 label.innerText = 'UNK MODE';
                 placeholder.placeholder = 'e.g. 676';
@@ -963,7 +967,7 @@
                     sourceHandle = handle;
                     document.getElementById('src-status').innerText = `Linked: ${handle.name}`;
                     document.getElementById('src-btn').className = "w-full border-2 border-cyan-400 bg-cyan-950/20 py-3 px-4 rounded-xl flex items-center justify-between text-left text-sm text-cyan-400 font-bold rgb-border-glow cursor-pointer bg-input";
-                    if (selectedMode === 'MUT') {
+                    if (selectedMode === 'MUT' || selectedMode === 'RHZ_ISSUE') {
                         destHandle = sourceHandle;
                     }
                 } else {
@@ -972,12 +976,52 @@
                     document.getElementById('dest-btn').className = "w-full border-2 border-purple-400 bg-purple-950/20 py-3 px-4 rounded-xl flex items-center justify-between text-left text-sm text-purple-400 font-bold cursor-pointer bg-input";
                 }
 
-                if ((selectedMode === 'UNK' || selectedMode === 'MUT') && sourceHandle) {
+                if ((selectedMode === 'UNK' || selectedMode === 'MUT' || selectedMode === 'RHZ_ISSUE') && sourceHandle) {
                     enableStartButton();
                 } else if (sourceHandle && destHandle) {
                     enableStartButton();
                 }
             } catch (err) { console.warn(err); }
+        }
+
+        async function readRhzIssueFolders(dirHandle) {
+            const subDirs = [];
+            for await (const entry of dirHandle.values()) {
+                if (entry.kind === 'directory' && /^\d+$/.test(entry.name.trim())) {
+                    subDirs.push({
+                        num: parseInt(entry.name.trim(), 10),
+                        name: entry.name,
+                        handle: entry
+                    });
+                }
+            }
+            // Numeric ascending sort
+            subDirs.sort((a, b) => a.num - b.num);
+
+            // Detect folders adjacent to missing numbers (e.g., 1,2,3,4,6,7 -> 4 and 6)
+            const gapDirIndices = new Set();
+            for (let i = 0; i < subDirs.length - 1; i++) {
+                if (subDirs[i + 1].num - subDirs[i].num > 1) {
+                    gapDirIndices.add(i);
+                    gapDirIndices.add(i + 1);
+                }
+            }
+
+            const sortedGapIndices = Array.from(gapDirIndices).sort((a, b) => a - b);
+            for (const idx of sortedGapIndices) {
+                const folder = subDirs[idx];
+                for await (const fileEntry of folder.handle.values()) {
+                    if (fileEntry.kind === 'file' && /\.(jpg|jpeg|png|gif|bmp|webp)$/i.test(fileEntry.name)) {
+                        imageFiles.push({
+                            name: fileEntry.name,
+                            relativePath: `${folder.name}/${fileEntry.name}`,
+                            fileEntry: fileEntry,
+                            parentDirHandle: folder.handle,
+                            parentSubFolderHandle: folder.handle
+                        });
+                    }
+                }
+            }
         }
 
         async function readDirectoryRecursive(dirHandle, pathArr = [], parentSubFolderHandle = null, isUnkMode = false, selectedMode = 'RHZ') {
@@ -1050,18 +1094,22 @@
                 
                 if ((await sourceHandle.queryPermission(options)) !== 'granted') await sourceHandle.requestPermission(options);
                 
-                if (selectedMode === 'MUT') {
+                if (selectedMode === 'MUT' || selectedMode === 'RHZ_ISSUE') {
                     destHandle = sourceHandle;
                 }
 
-                if (selectedMode !== 'UNK' && selectedMode !== 'MUT' && destHandle) {
+                if (selectedMode !== 'UNK' && selectedMode !== 'MUT' && selectedMode !== 'RHZ_ISSUE' && destHandle) {
                     if ((await destHandle.queryPermission(options)) !== 'granted') await destHandle.requestPermission(options);
                 }
 
-                const isUnkMode = (selectedMode === 'UNK');
-                await readDirectoryRecursive(sourceHandle, [], null, isUnkMode, selectedMode);
-
-                if (imageFiles.length === 0) return alert("No image matrices identified in mounted input channel folder path.");
+                if (selectedMode === 'RHZ_ISSUE') {
+                    await readRhzIssueFolders(sourceHandle);
+                    if (imageFiles.length === 0) return alert("No gap/missing sequence sub-folders with images found in selected directory.");
+                } else {
+                    const isUnkMode = (selectedMode === 'UNK');
+                    await readDirectoryRecursive(sourceHandle, [], null, isUnkMode, selectedMode);
+                    if (imageFiles.length === 0) return alert("No image matrices identified in mounted input channel folder path.");
+                }
 
                 // Natural Numeric Sorting
                 imageFiles.sort((a, b) => {
@@ -1126,7 +1174,7 @@
 
                 let createdPathLog = "";
 
-                if (selectedMode === 'UNK') {
+                if (selectedMode === 'UNK' || selectedMode === 'RHZ_ISSUE') {
                     const targetSubFolderHandle = await currentItem.parentSubFolderHandle.getDirectoryHandle(rawInput, { create: true });
                     const newFileHandle = await targetSubFolderHandle.getFileHandle(currentItem.name, { create: true });
                     const writable = await newFileHandle.createWritable();
