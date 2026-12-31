@@ -1168,6 +1168,7 @@
                 const file = await currentItem.fileEntry.getFile();
 
                 let createdPathLog = "";
+                let skipRemoveOriginal = false;
 
                 if (selectedMode === 'UNK') {
                     const subFolders = rawInput.split(',').map(name => name.trim()).filter(name => name.length > 0);
@@ -1206,8 +1207,27 @@
 
                     createdPathLog = `${mainFolderList.join(', ')} -> [${nestedSubFolder}]`;
 
+                } else if (selectedMode === 'RHZ_ISSUE') {
+                    // RHZ_ISSUE Mode: Bahar Level 1 (sourceHandle) par directly folders (e.g. 3,4) create karega
+                    const subFolders = rawInput.split(',').map(name => name.trim()).filter(name => name.length > 0);
+                    if (subFolders.length === 0) return alert("Write directory parameters text correctly.");
+
+                    for (const subFolderName of subFolders) {
+                        const targetSubFolderHandle = await sourceHandle.getDirectoryHandle(subFolderName, { create: true });
+                        const newFileHandle = await targetSubFolderHandle.getFileHandle(currentItem.name, { create: true });
+                        const writable = await newFileHandle.createWritable();
+                        await writable.write(file);
+                        await writable.close();
+
+                        // Agar target folder wahi hai jahan image pehle se hai (e.g. 4 mein se 3,4), to original file delete na ho
+                        if (currentItem.parentDirHandle && currentItem.parentDirHandle.name === subFolderName) {
+                            skipRemoveOriginal = true;
+                        }
+                    }
+
+                    createdPathLog = `${sourceHandle.name} -> [${subFolders.join(', ')}]`;
+
                 } else {
-                    // RHZ & RHZ_ISSUE Mode: Comma-separated support (e.g. 3,4 -> saves into both folder 3 and 4 at Level 1)
                     const subFolders = rawInput.split(',').map(name => name.trim()).filter(name => name.length > 0);
                     if (subFolders.length === 0) return alert("Write directory parameters text correctly.");
 
@@ -1222,13 +1242,15 @@
                     createdPathLog = subFolders.join(', ');
                 }
 
-                try {
-                    await currentItem.parentDirHandle.removeEntry(currentItem.name);
-                } catch (removeErr) {
-                    if (typeof currentItem.fileEntry.remove === 'function') {
-                        await currentItem.fileEntry.remove();
-                    } else {
-                        throw removeErr;
+                if (!skipRemoveOriginal) {
+                    try {
+                        await currentItem.parentDirHandle.removeEntry(currentItem.name);
+                    } catch (removeErr) {
+                        if (typeof currentItem.fileEntry.remove === 'function') {
+                            await currentItem.fileEntry.remove();
+                        } else {
+                            throw removeErr;
+                        }
                     }
                 }
 
