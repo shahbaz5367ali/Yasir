@@ -960,7 +960,7 @@
 
         async function selectFolder(type) {
             try {
-                const handle = await window.showDirectoryPicker();
+                const handle = await window.showDirectoryPicker({ mode: 'readwrite' });
                 const selectedMode = document.getElementById('initial-mode-select').value;
 
                 if (type === 'source') {
@@ -982,6 +982,15 @@
                     enableStartButton();
                 }
             } catch (err) { console.warn(err); }
+        }
+
+        async function ensureReadWritePermission(handle) {
+            const options = { mode: 'readwrite' };
+            if ((await handle.queryPermission(options)) !== 'granted') {
+                const result = await handle.requestPermission(options);
+                return result === 'granted';
+            }
+            return true;
         }
 
         async function readRhzIssueFolders(dirHandle) {
@@ -1086,16 +1095,16 @@
                 const selectedMode = document.getElementById('initial-mode-select').value;
                 updateActiveModeLabel(selectedMode);
                 
-                const options = { mode: 'readwrite' };
-                
-                if ((await sourceHandle.queryPermission(options)) !== 'granted') await sourceHandle.requestPermission(options);
+                const srcGranted = await ensureReadWritePermission(sourceHandle);
+                if (!srcGranted) return alert("Read/Write permission denied for source folder.");
                 
                 if (selectedMode === 'MUT' || selectedMode === 'RHZ_ISSUE') {
                     destHandle = sourceHandle;
                 }
 
                 if (selectedMode !== 'UNK' && selectedMode !== 'MUT' && selectedMode !== 'RHZ_ISSUE' && destHandle) {
-                    if ((await destHandle.queryPermission(options)) !== 'granted') await destHandle.requestPermission(options);
+                    const destGranted = await ensureReadWritePermission(destHandle);
+                    if (!destGranted) return alert("Read/Write permission denied for output folder.");
                 }
 
                 if (selectedMode === 'RHZ_ISSUE') {
@@ -1164,8 +1173,14 @@
             if (currentIndex >= imageFiles.length) return;
 
             try {
+                await ensureReadWritePermission(sourceHandle);
+                if (destHandle && destHandle !== sourceHandle) {
+                    await ensureReadWritePermission(destHandle);
+                }
+
                 const currentItem = imageFiles[currentIndex];
                 const file = await currentItem.fileEntry.getFile();
+                const fileBuffer = await file.arrayBuffer();
 
                 let createdPathLog = "";
                 let skipRemoveOriginal = false;
@@ -1178,7 +1193,7 @@
                         const targetSubFolderHandle = await currentItem.parentSubFolderHandle.getDirectoryHandle(subFolderName, { create: true });
                         const newFileHandle = await targetSubFolderHandle.getFileHandle(currentItem.name, { create: true });
                         const writable = await newFileHandle.createWritable();
-                        await writable.write(file);
+                        await writable.write(fileBuffer);
                         await writable.close();
                     }
 
@@ -1201,28 +1216,29 @@
                         const childHandle = await parentHandle.getDirectoryHandle(nestedSubFolder, { create: true });
                         const newFileHandle = await childHandle.getFileHandle(currentItem.name, { create: true });
                         const writable = await newFileHandle.createWritable();
-                        await writable.write(file);
+                        await writable.write(fileBuffer);
                         await writable.close();
                     }
 
                     createdPathLog = `${mainFolderList.join(', ')} -> [${nestedSubFolder}]`;
 
                 } else if (selectedMode === 'RHZ_ISSUE') {
-                    // RHZ_ISSUE Mode: Bahar Level 1 (sourceHandle) par directly folders (e.g. 3,4) create karega
                     const subFolders = rawInput.split(',').map(name => name.trim()).filter(name => name.length > 0);
                     if (subFolders.length === 0) return alert("Write directory parameters text correctly.");
 
+                    const currentFolderName = currentItem.parentDirHandle ? currentItem.parentDirHandle.name : "";
+
                     for (const subFolderName of subFolders) {
+                        // Agar target folder wahi hai jahan file pehle se maujood hai (e.g. 5 mein se 5,7), to overwrite lock avoid karne ke liye skip karein
+                        if (currentFolderName === subFolderName) {
+                            skipRemoveOriginal = true;
+                            continue;
+                        }
                         const targetSubFolderHandle = await sourceHandle.getDirectoryHandle(subFolderName, { create: true });
                         const newFileHandle = await targetSubFolderHandle.getFileHandle(currentItem.name, { create: true });
                         const writable = await newFileHandle.createWritable();
-                        await writable.write(file);
+                        await writable.write(fileBuffer);
                         await writable.close();
-
-                        // Agar target folder wahi hai jahan image pehle se hai (e.g. 4 mein se 3,4), to original file delete na ho
-                        if (currentItem.parentDirHandle && currentItem.parentDirHandle.name === subFolderName) {
-                            skipRemoveOriginal = true;
-                        }
                     }
 
                     createdPathLog = `${sourceHandle.name} -> [${subFolders.join(', ')}]`;
@@ -1235,22 +1251,24 @@
                         const targetSubFolderHandle = await destHandle.getDirectoryHandle(subFolderName, { create: true });
                         const newFileHandle = await targetSubFolderHandle.getFileHandle(currentItem.name, { create: true });
                         const writable = await newFileHandle.createWritable();
-                        await writable.write(file);
+                        await writable.write(fileBuffer);
                         await writable.close();
                     }
 
                     createdPathLog = subFolders.join(', ');
                 }
 
+                // Release image blob URL before removing original file so browser doesn't hold a lock
+                if (currentImgObjectURL) {
+                    URL.revokeObjectURL(currentImgObjectURL);
+                    currentImgObjectURL = null;
+                }
+
                 if (!skipRemoveOriginal) {
                     try {
                         await currentItem.parentDirHandle.removeEntry(currentItem.name);
                     } catch (removeErr) {
-                        if (typeof currentItem.fileEntry.remove === 'function') {
-                            await currentItem.fileEntry.remove();
-                        } else {
-                            throw removeErr;
-                        }
+                        console.warn("Could not remove original entry:", removeErr);
                     }
                 }
 
@@ -1258,7 +1276,7 @@
                     item: currentItem,
                     arrayIndex: currentIndex,
                     historyObject: { fileName: currentItem.name, folders: createdPathLog },
-                    fileData: file
+                    fileData: fileBuffer
                 });
 
                 const timeString = new Date().toLocaleTimeString([], {hour: '2-digit', minute:'2-digit', second:'2-digit'});
@@ -1297,7 +1315,7 @@
                 displayCurrentFile();
             } catch (err) { 
                 console.error(err);
-                alert("File system transfer IO handshake error: Permission denied or file locked."); 
+                alert("File system transfer error: " + (err && err.message ? err.message : "Permission denied or file locked.")); 
             }
         }
 
